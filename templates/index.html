@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Claude Code · Token Dashboard</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+  <style>
+    :root {
+      --cc-bg:      #0d1117;
+      --cc-surface: #161b22;
+      --cc-border:  #30363d;
+      --cc-accent:  #f78166;
+      --cc-blue:    #58a6ff;
+      --cc-green:   #3fb950;
+      --cc-purple:  #d2a8ff;
+      --cc-text:    #c9d1d9;
+      --cc-muted:   #8b949e;
+    }
+    body           { background: var(--cc-bg); color: var(--cc-text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .navbar        { background: var(--cc-surface) !important; border-bottom: 1px solid var(--cc-border); }
+    .card          { background: var(--cc-surface); border-color: var(--cc-border); }
+    .stat-value    { font-size: 1.6rem; font-weight: 700; color: var(--cc-accent); }
+    .stat-label    { font-size: 0.75rem; color: var(--cc-muted); text-transform: uppercase; letter-spacing: .05em; }
+    .nav-tabs      { border-color: var(--cc-border); }
+    .nav-link      { color: var(--cc-muted); }
+    .nav-link.active { color: var(--cc-text); background: var(--cc-surface); border-color: var(--cc-border) var(--cc-border) var(--cc-bg); }
+    .tab-content   { padding: 1.5rem 0; }
+    .table         { --bs-table-bg: transparent; --bs-table-color: var(--cc-text); font-size: .85rem; }
+    .table th      { color: var(--cc-muted); font-weight: 500; border-color: var(--cc-border); }
+    .table td      { border-color: var(--cc-border); vertical-align: middle; }
+    .badge-agent   { background: var(--cc-blue);   color: #000; font-size: .7rem; }
+    .badge-mcp     { background: var(--cc-purple); color: #000; font-size: .7rem; }
+    .prompt-cell   { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cc-muted); font-size: .8rem; }
+    .range-btn.active { background: var(--cc-accent) !important; border-color: var(--cc-accent) !important; color: #000 !important; }
+    #staleness-banner { border-radius: 0; margin-bottom: 0; }
+    .chart-wrap    { position: relative; }
+    .spinner-wrap  { display: flex; align-items: center; justify-content: center; min-height: 200px; }
+  </style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark px-3 py-2">
+  <span class="navbar-brand fw-bold" style="color:var(--cc-accent)">⬡ Claude Code</span>
+  <span class="text-muted small">Token Dashboard</span>
+  <div class="ms-auto btn-group btn-group-sm" id="range-group">
+    <button class="btn btn-outline-secondary range-btn" data-days="7">7d</button>
+    <button class="btn btn-outline-secondary range-btn active" data-days="30">30d</button>
+    <button class="btn btn-outline-secondary range-btn" data-days="all">All time</button>
+  </div>
+</nav>
+
+<!-- Staleness banner -->
+<div id="staleness-banner" class="alert alert-warning d-none rounded-0 py-2 px-3 mb-0 small">
+  ⚠ Stats cache last updated <strong id="cache-date-lbl"></strong>.
+  Overview · Daily · Models reflect data through that date.
+  Projects · Sessions · Tools tabs are always live.
+</div>
+
+<div class="container-fluid px-3 pt-3">
+
+  <!-- Tabs -->
+  <ul class="nav nav-tabs" id="mainTabs">
+    <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#tab-overview">Overview</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-daily">Daily</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-models">Models</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-projects">Projects</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-sessions">Sessions</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-tools">Tools</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-tips">Tips</a></li>
+  </ul>
+
+  <div class="tab-content">
+
+    <!-- ── OVERVIEW ─────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade show active" id="tab-overview">
+      <div class="row g-3 mb-4" id="stat-cards">
+        <!-- populated by JS -->
+      </div>
+      <div class="card p-3">
+        <h6 class="mb-3" style="color:var(--cc-muted)">Sessions by hour of day (UTC)</h6>
+        <div class="chart-wrap"><canvas id="heatmap-chart" height="80"></canvas></div>
+      </div>
+    </div>
+
+    <!-- ── DAILY ─────────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="tab-daily">
+      <div class="card p-3">
+        <h6 class="mb-3" style="color:var(--cc-muted)">Daily Activity</h6>
+        <div class="chart-wrap"><canvas id="daily-chart" height="120"></canvas></div>
+      </div>
+    </div>
+
+    <!-- ── MODELS ────────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="tab-models">
+      <div class="card p-3 mb-3">
+        <h6 class="mb-3" style="color:var(--cc-muted)">Token breakdown by model</h6>
+        <div class="chart-wrap"><canvas id="models-chart" height="100"></canvas></div>
+      </div>
+      <div class="card p-3">
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr>
+              <th>Model</th><th>Tier</th>
+              <th class="text-end">Input</th><th class="text-end">Output</th>
+              <th class="text-end">Cache Read</th><th class="text-end">Cache Create</th>
+              <th class="text-end">Est. Cost</th>
+            </tr></thead>
+            <tbody id="models-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── PROJECTS ──────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="tab-projects">
+      <div class="card p-3 mb-3">
+        <h6 class="mb-3" style="color:var(--cc-muted)">Sessions per project (top 20)</h6>
+        <div class="chart-wrap"><canvas id="projects-chart" height="160"></canvas></div>
+      </div>
+      <div class="card p-3">
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr>
+              <th>Project</th><th class="text-end">Sessions</th>
+              <th class="text-end">Messages</th><th class="text-end">Input Tokens</th>
+              <th class="text-end">Output Tokens</th><th class="text-end">Tool Calls</th>
+            </tr></thead>
+            <tbody id="projects-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SESSIONS ──────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="tab-sessions">
+      <div class="card p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="mb-0" style="color:var(--cc-muted)">Recent sessions</h6>
+          <span class="small text-muted" id="sessions-count"></span>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-2">
+            <thead><tr>
+              <th>Date</th><th>Project</th><th class="text-end">Min</th>
+              <th class="text-end">Msgs</th><th class="text-end">Input</th>
+              <th class="text-end">Output</th><th class="text-end">Tools</th>
+              <th class="text-end">+Lines</th><th>First prompt</th><th>Flags</th>
+            </tr></thead>
+            <tbody id="sessions-tbody"></tbody>
+          </table>
+        </div>
+        <nav><ul class="pagination pagination-sm mb-0" id="sessions-pagination"></ul></nav>
+      </div>
+    </div>
+
+    <!-- ── TOOLS ─────────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="tab-tools">
+      <div class="card p-3">
+        <h6 class="mb-3" style="color:var(--cc-muted)">Aggregate tool call counts (all sessions)</h6>
+        <div class="chart-wrap"><canvas id="tools-chart" height="220"></canvas></div>
+      </div>
+    </div>
+
+    <!-- ── TIPS ──────────────────────────────────────────────────────────── -->
+    <div class="tab-pane fade" id="tab-tips">
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <div class="card p-3">
+            <h6 class="mb-3" style="color:var(--cc-muted)">Top slash commands used</h6>
+            <div class="chart-wrap"><canvas id="commands-chart" height="200"></canvas></div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="card p-3">
+            <h6 class="mb-3" style="color:var(--cc-muted)">Most active projects (by history entries)</h6>
+            <div class="chart-wrap"><canvas id="proj-history-chart" height="200"></canvas></div>
+          </div>
+        </div>
+        <div class="col-12">
+          <div class="card p-3">
+            <div class="row text-center" id="tips-stats"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /tab-content -->
+</div><!-- /container -->
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+// ── Global state ────────────────────────────────────────────────────────────
+let currentDays = "30";
+const charts = {};
+
+// ── Utilities ────────────────────────────────────────────────────────────────
+function fmtNum(n) {
+  if (n === null || n === undefined) return "—";
+  if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(2) + "B";
+  if (n >= 1_000_000)     return (n / 1_000_000).toFixed(2) + "M";
+  if (n >= 1_000)         return (n / 1_000).toFixed(1) + "K";
+  return n.toLocaleString();
+}
+
+function fmtCost(n) {
+  if (!n) return "$0.00";
+  return "$" + n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+function fmtDate(iso) {
+  return iso ? iso.slice(0, 10) : "—";
+}
+
+async function apiFetch(path) {
+  const sep = path.includes("?") ? "&" : "?";
+  const r = await fetch(path + sep + "days=" + currentDays);
+  if (!r.ok) throw new Error(r.statusText);
+  return r.json();
+}
+
+function destroyChart(id) {
+  if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+}
+
+const CHART_COLORS = {
+  input:  "#58a6ff",
+  output: "#3fb950",
+  cr:     "#d2a8ff",
+  cc:     "#f78166",
+  blue:   "#58a6ff",
+  muted:  "#8b949e",
+};
+
+const CHART_DEFAULTS = {
+  color: "#c9d1d9",
+  borderColor: "#30363d",
+};
+
+Chart.defaults.color = "#c9d1d9";
+Chart.defaults.borderColor = "#30363d";
+
+// ── Range selector ───────────────────────────────────────────────────────────
+document.querySelectorAll(".range-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".range-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentDays = btn.dataset.days;
+    loadActiveTab();
+  });
+});
+
+function activeTab() {
+  const active = document.querySelector(".nav-link.active[data-bs-toggle='tab']");
+  return active ? active.getAttribute("href").replace("#tab-", "") : "overview";
+}
+
+function loadActiveTab() {
+  loadTab(activeTab());
+}
+
+document.querySelectorAll('[data-bs-toggle="tab"]').forEach(el => {
+  el.addEventListener("shown.bs.tab", e => {
+    const name = e.target.getAttribute("href").replace("#tab-", "");
+    loadTab(name);
+  });
+});
+
+function loadTab(name) {
+  switch (name) {
+    case "overview":  loadOverview();  break;
+    case "daily":     loadDaily();     break;
+    case "models":    loadModels();    break;
+    case "projects":  loadProjects();  break;
+    case "sessions":  loadSessions(1); break;
+    case "tools":     loadTools();     break;
+    case "tips":      loadTips();      break;
+  }
+}
+
+// ── Overview ─────────────────────────────────────────────────────────────────
+async function loadOverview() {
+  const d = await apiFetch("/api/overview");
+
+  // Staleness check
+  const cacheDate = d.cache_last_updated ? d.cache_last_updated.slice(0, 10) : null;
+  if (cacheDate) {
+    const diffDays = (Date.now() - new Date(cacheDate).getTime()) / 86400000;
+    const banner = document.getElementById("staleness-banner");
+    document.getElementById("cache-date-lbl").textContent = cacheDate;
+    banner.classList.toggle("d-none", diffDays <= 7);
+  }
+
+  const cards = [
+    { label: "Total Sessions",      value: fmtNum(d.total_sessions),            sub: "all-time" },
+    { label: "Turns (user msgs)",   value: fmtNum(d.total_turns),               sub: "from session files" },
+    { label: "Input Tokens",        value: fmtNum(d.total_input_tokens),        sub: "raw input" },
+    { label: "Output Tokens",       value: fmtNum(d.total_output_tokens),       sub: "generated" },
+    { label: "Cache Read Tokens",   value: fmtNum(d.total_cache_read_tokens),   sub: "prompt cache hits" },
+    { label: "Cache Create Tokens", value: fmtNum(d.total_cache_create_tokens), sub: "cache writes" },
+    { label: "Est. Cost",           value: fmtCost(d.estimated_cost_usd),       sub: "approx. at list prices" },
+  ];
+
+  const container = document.getElementById("stat-cards");
+  container.innerHTML = cards.map(c => `
+    <div class="col-6 col-sm-4 col-md-3 col-xl-2">
+      <div class="card p-3 h-100">
+        <div class="stat-label">${c.label}</div>
+        <div class="stat-value">${c.value}</div>
+        <div class="small text-muted mt-1">${c.sub}</div>
+      </div>
+    </div>`).join("");
+
+  // Heatmap
+  const hm = await apiFetch("/api/activity-heatmap");
+  destroyChart("heatmap");
+  const ctx = document.getElementById("heatmap-chart").getContext("2d");
+  charts["heatmap"] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: hm.map(h => h.hour + ":00"),
+      datasets: [{
+        label: "Sessions started",
+        data: hm.map(h => h.count),
+        backgroundColor: "#f78166aa",
+        borderColor: "#f78166",
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: "#30363d" } },
+        y: { grid: { color: "#30363d" }, beginAtZero: true },
+      }
+    }
+  });
+}
+
+// ── Daily ─────────────────────────────────────────────────────────────────────
+async function loadDaily() {
+  const data = await apiFetch("/api/daily");
+  destroyChart("daily");
+  const ctx = document.getElementById("daily-chart").getContext("2d");
+  charts["daily"] = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: data.map(d => d.date),
+      datasets: [
+        {
+          label: "Sessions",
+          data: data.map(d => d.session_count),
+          borderColor: "#f78166",
+          backgroundColor: "#f7816622",
+          yAxisID: "yLeft",
+          tension: 0.3,
+          fill: true,
+        },
+        {
+          label: "Messages",
+          data: data.map(d => d.message_count),
+          borderColor: "#58a6ff",
+          backgroundColor: "transparent",
+          yAxisID: "yRight",
+          tension: 0.3,
+        },
+        {
+          label: "Tokens",
+          data: data.map(d => d.total_tokens),
+          borderColor: "#3fb950",
+          backgroundColor: "transparent",
+          yAxisID: "yRight",
+          tension: 0.3,
+          hidden: true,
+        },
+      ]
+    },
+    options: {
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { position: "top" } },
+      scales: {
+        yLeft:  { position: "left",  title: { display: true, text: "Sessions" }, grid: { color: "#30363d" } },
+        yRight: { position: "right", title: { display: true, text: "Messages / Tokens" }, grid: { drawOnChartArea: false } },
+        x: { grid: { color: "#30363d" } },
+      }
+    }
+  });
+}
+
+// ── Models ────────────────────────────────────────────────────────────────────
+async function loadModels() {
+  const data = await apiFetch("/api/models");
+
+  // Chart
+  destroyChart("models");
+  const ctx = document.getElementById("models-chart").getContext("2d");
+  const shortNames = data.map(d => {
+    const parts = d.model.split("-");
+    return parts.slice(1, 4).join("-");
+  });
+  charts["models"] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: shortNames,
+      datasets: [
+        { label: "Input",        data: data.map(d => d.input_tokens),        backgroundColor: CHART_COLORS.input  },
+        { label: "Output",       data: data.map(d => d.output_tokens),       backgroundColor: CHART_COLORS.output },
+        { label: "Cache Read",   data: data.map(d => d.cache_read_tokens),   backgroundColor: CHART_COLORS.cr     },
+        { label: "Cache Create", data: data.map(d => d.cache_create_tokens), backgroundColor: CHART_COLORS.cc     },
+      ]
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { position: "top" } },
+      scales: {
+        x: { stacked: true, grid: { color: "#30363d" } },
+        y: { stacked: true, grid: { color: "#30363d" } },
+      }
+    }
+  });
+
+  // Table
+  const tbody = document.getElementById("models-tbody");
+  tbody.innerHTML = data.map(d => `
+    <tr>
+      <td class="small" style="font-family:monospace">${d.model}</td>
+      <td><span class="badge rounded-pill" style="background:${tierColor(d.tier)};color:#000">${d.tier}</span></td>
+      <td class="text-end">${fmtNum(d.input_tokens)}</td>
+      <td class="text-end">${fmtNum(d.output_tokens)}</td>
+      <td class="text-end" style="color:var(--cc-purple)">${fmtNum(d.cache_read_tokens)}</td>
+      <td class="text-end" style="color:var(--cc-accent)">${fmtNum(d.cache_create_tokens)}</td>
+      <td class="text-end fw-semibold">${fmtCost(d.estimated_cost_usd)}</td>
+    </tr>`).join("");
+}
+
+function tierColor(t) {
+  return t === "opus" ? "#f78166" : t === "sonnet" ? "#58a6ff" : "#3fb950";
+}
+
+// ── Projects ──────────────────────────────────────────────────────────────────
+async function loadProjects() {
+  const data = await apiFetch("/api/projects");
+  const top20 = data.slice(0, 20);
+
+  destroyChart("projects");
+  const ctx = document.getElementById("projects-chart").getContext("2d");
+  charts["projects"] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: top20.map(d => d.display_name),
+      datasets: [{
+        label: "Sessions",
+        data: top20.map(d => d.session_count),
+        backgroundColor: "#58a6ffaa",
+        borderColor: "#58a6ff",
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: "#30363d" }, beginAtZero: true },
+        y: { grid: { color: "#30363d" } },
+      }
+    }
+  });
+
+  const tbody = document.getElementById("projects-tbody");
+  tbody.innerHTML = data.map(d => `
+    <tr>
+      <td class="small" style="font-family:monospace;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${d.full_path}">${d.display_name}</td>
+      <td class="text-end">${d.session_count}</td>
+      <td class="text-end">${fmtNum(d.total_messages)}</td>
+      <td class="text-end">${fmtNum(d.total_input_tokens)}</td>
+      <td class="text-end">${fmtNum(d.total_output_tokens)}</td>
+      <td class="text-end">${fmtNum(d.total_tool_calls)}</td>
+    </tr>`).join("");
+}
+
+// ── Sessions ──────────────────────────────────────────────────────────────────
+let sessionPage = 1;
+async function loadSessions(page) {
+  sessionPage = page;
+  const data = await apiFetch(`/api/sessions?page=${page}&per_page=50`);
+
+  document.getElementById("sessions-count").textContent =
+    `${data.total.toLocaleString()} sessions`;
+
+  const tbody = document.getElementById("sessions-tbody");
+  tbody.innerHTML = data.sessions.map(s => `
+    <tr>
+      <td class="text-nowrap small">${s.date}</td>
+      <td class="small" style="font-family:monospace;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${s.project}">${s.project}</td>
+      <td class="text-end">${s.duration_minutes}</td>
+      <td class="text-end">${s.user_messages + s.assistant_messages}</td>
+      <td class="text-end">${fmtNum(s.input_tokens)}</td>
+      <td class="text-end">${fmtNum(s.output_tokens)}</td>
+      <td class="text-end">${fmtNum(s.tool_calls)}</td>
+      <td class="text-end">${fmtNum(s.lines_added)}</td>
+      <td class="prompt-cell" title="${escHtml(s.first_prompt)}">${escHtml(s.first_prompt)}</td>
+      <td class="text-nowrap">
+        ${s.uses_agent ? '<span class="badge badge-agent me-1">agent</span>' : ""}
+        ${s.uses_mcp   ? '<span class="badge badge-mcp">mcp</span>'   : ""}
+      </td>
+    </tr>`).join("");
+
+  // Pagination
+  const totalPages = Math.ceil(data.total / data.per_page);
+  const pag = document.getElementById("sessions-pagination");
+  pag.innerHTML = "";
+  const makeItem = (label, pg, disabled = false, active = false) => {
+    const li = document.createElement("li");
+    li.className = "page-item" + (disabled ? " disabled" : "") + (active ? " active" : "");
+    const a = document.createElement("a");
+    a.className = "page-link";
+    a.href = "#";
+    a.textContent = label;
+    if (!disabled && !active) a.addEventListener("click", e => { e.preventDefault(); loadSessions(pg); });
+    li.appendChild(a);
+    return li;
+  };
+  pag.appendChild(makeItem("«", page - 1, page === 1));
+  const start = Math.max(1, page - 2), end = Math.min(totalPages, page + 2);
+  for (let p = start; p <= end; p++) pag.appendChild(makeItem(p, p, false, p === page));
+  pag.appendChild(makeItem("»", page + 1, page === totalPages));
+}
+
+function escHtml(s) {
+  return (s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+// ── Tools ─────────────────────────────────────────────────────────────────────
+async function loadTools() {
+  const data = await apiFetch("/api/tools");
+  const top = data.slice(0, 22);
+  destroyChart("tools");
+  const ctx = document.getElementById("tools-chart").getContext("2d");
+  charts["tools"] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: top.map(d => d.tool),
+      datasets: [{
+        label: "Total calls",
+        data: top.map(d => d.count),
+        backgroundColor: "#58a6ffaa",
+        borderColor: "#58a6ff",
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: "#30363d" }, beginAtZero: true },
+        y: { grid: { color: "#30363d" } },
+      }
+    }
+  });
+}
+
+// ── Tips ──────────────────────────────────────────────────────────────────────
+async function loadTips() {
+  const data = await apiFetch("/api/tips");
+
+  // Slash commands chart
+  destroyChart("commands");
+  const ctx1 = document.getElementById("commands-chart").getContext("2d");
+  charts["commands"] = new Chart(ctx1, {
+    type: "bar",
+    data: {
+      labels: data.top_slash_commands.map(d => d.command),
+      datasets: [{
+        label: "Uses",
+        data: data.top_slash_commands.map(d => d.count),
+        backgroundColor: "#f78166aa",
+        borderColor: "#f78166",
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: "#30363d" }, beginAtZero: true },
+        y: { grid: { color: "#30363d" } },
+      }
+    }
+  });
+
+  // Project history chart
+  destroyChart("proj-history");
+  const ctx2 = document.getElementById("proj-history-chart").getContext("2d");
+  charts["proj-history"] = new Chart(ctx2, {
+    type: "bar",
+    data: {
+      labels: data.top_projects_by_history.map(d => d.project),
+      datasets: [{
+        label: "History entries",
+        data: data.top_projects_by_history.map(d => d.count),
+        backgroundColor: "#3fb950aa",
+        borderColor: "#3fb950",
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: "#30363d" }, beginAtZero: true },
+        y: { grid: { color: "#30363d" } },
+      }
+    }
+  });
+
+  // Stats row
+  document.getElementById("tips-stats").innerHTML = `
+    <div class="col-4">
+      <div class="stat-label">Total history entries</div>
+      <div class="stat-value">${fmtNum(data.total_history_entries)}</div>
+    </div>
+    <div class="col-4">
+      <div class="stat-label">Slash command uses</div>
+      <div class="stat-value">${fmtNum(data.slash_command_entries)}</div>
+    </div>
+    <div class="col-4">
+      <div class="stat-label">Free-text prompts</div>
+      <div class="stat-value">${fmtNum(data.total_history_entries - data.slash_command_entries)}</div>
+    </div>`;
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+loadOverview();
+</script>
+</body>
+</html>
